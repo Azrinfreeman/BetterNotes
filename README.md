@@ -1,125 +1,121 @@
-<div align="center">
-
-<img src="assets/icon.png" alt="BetterNotes icon" width="112" />
-
 # BetterNotes
 
-**Colorful sticky notes that stay with you across devices.**
+**Sticky notes with real document formatting, backed up to your own Google Drive.**
 
-A cross-platform notes app built with Flutter, designed as a richer replacement for Windows Sticky Notes. It works fully offline and can optionally sync through Google sign-in.
+BetterNotes keeps the feel of desktop sticky notes: each note opens in its own small window on Windows. Inside a note you get headings, checklists, colours, font sizes, quotes, code, pictures and drawings. Notes save on your device first and work offline. A backup to your own Google Drive, like WhatsApp's chat backup, is built and on its way to a release.
 
-[![Flutter](https://img.shields.io/badge/Flutter-3-02569B?logo=flutter&logoColor=white)](https://flutter.dev)
-[![Dart](https://img.shields.io/badge/Dart-3-0175C2?logo=dart&logoColor=white)](https://dart.dev)
-[![Supabase](https://img.shields.io/badge/Sync-Supabase-3ECF8E?logo=supabase&logoColor=white)](https://supabase.com)
-[![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20Web%20%7C%20Android%20%7C%20iOS-lightgrey)](#platform-support)
-[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+`Flutter` `Dart` `flutter_quill` `Google Drive API` `OAuth 2.0 (PKCE)` `sembast` `C++ (Win32)` `Inno Setup`
 
-[**Download for Windows**](https://github.com/Azrinfreeman/BetterNotes/releases/latest) · [User guide](docs/USER_GUIDE.md) · [Report a bug](https://github.com/Azrinfreeman/BetterNotes/issues)
+[**▶ Try it in your browser**](https://azrinfreeman.github.io/BetterNotes/demo/) · no account needed, notes stay in your browser
 
-</div>
+[**⬇️ Download for Windows (v1.1.3)**](https://github.com/Azrinfreeman/BetterNotes/releases/latest) · Windows 10 or 11, x64
 
----
-
-## Highlights
-
-- **Desktop sticky notes.** Each note gets its own movable, resizable window on Windows. Windows remember their position, can stay on top, and reopen where you left them.
-- **Rich text editing.** Headings, lists, checklists, quotes, inline code, text and highlight colors, font sizes, links, find-in-note, and full undo/redo.
-- **Text cleanup.** In a note, choose **More actions > Clean up text...** to preview whitespace cleanup for the selection or whole note. Apply changes when ready; Undo restores the original. Lists, code, headings, and images are protected.
-- **Images and ink.** Paste screenshots straight from the clipboard, place images inline, and draw with a mouse, touch, or stylus. Images are compressed automatically.
-- **Organize everything.** Titles, tags, favorites, Archive, Trash with undo, saved searches, templates, bulk actions, and several sort orders.
-- **Reminders.** Local reminders show Windows notifications and offer Snooze. An optional scheduled task delivers them even when the app is closed.
-- **Your data stays yours.** Offline-first local storage, complete ZIP backup and restore, per-note version history, and Markdown and PDF export.
-- **Optional cloud sync.** Google sign-in with revision-based sync to Supabase. Row-level security keeps each account's notes private.
-- **Migrate from Sticky Notes.** A one-click import copies formatting, colors, dates, and pictures from Windows Sticky Notes.
-- **Accessible.** Keyboard shortcuts throughout, high-contrast and large-text support, and reduced-motion handling.
-
-## Tech stack
-
-| Area | Technology |
+| Library | Formatting |
 | --- | --- |
-| UI | Flutter, Material 3, [`flutter_quill`](https://pub.dev/packages/flutter_quill) rich-text editor |
-| Local storage | [`sembast`](https://pub.dev/packages/sembast) (desktop/mobile) and `sembast_web` (IndexedDB) |
-| Cloud | Supabase Auth (Google OAuth), Postgres with row-level security, private Storage bucket |
-| Desktop | `desktop_multi_window`, `window_manager`, a native C++ Win32 clipboard bridge, Windows Task Scheduler, and jump lists |
-| Export | `pdf`, `archive` (ZIP backups), Markdown |
-| Quality | 120+ widget and unit tests, golden tests, `flutter analyze` |
+| <img src="video/betternotes-trailer/public/screens/library-colorful.png" alt="BetterNotes library with colourful note cards, tags and a sidebar" width="480"> | <img src="video/betternotes-trailer/public/screens/formatting.png" alt="A note with headings, a checklist and the formatting toolbar" width="480"> |
+
+<sub>Screenshots use sample notes.</sub>
+
+## Why I built it
+
+I used Windows Sticky Notes every day, but it is too simple for anything longer than a reminder. I wanted notes that still feel like quick sticky notes but can be formatted like a proper document. I also wanted my notes backed up online to my Google Drive, the way WhatsApp backs up chats, so a new or broken PC never means losing them. And I want other people to be able to use it too.
+
+- **Sticky Notes only has basic formatting:** bold, italic, underline, strikethrough, bullet lists and pictures. There are no headings, checklists, text colours, font sizes, quotes or code blocks.
+- **Notes stored on one PC are easy to lose** when that PC breaks or is replaced. A backup in your own Drive lets you bring them back on another device.
+- **Notes should not need the internet.** Everything saves on the device first, and backup is an extra.
+- **Your notes stay in your own account.** Backups go to your Google Drive, not to a server I run.
+
+## Features
+
+| Area | What it does |
+| --- | --- |
+| Sticky-note windows (Windows) | Each note opens in its own movable, resizable window that can stay on top and reopens where you left it |
+| Rich formatting | Headings, checklists, numbered and bullet lists, quotes, code, text and highlight colours, font sizes, links, find in note, undo and redo |
+| Pictures and drawing | Paste screenshots, place images inline and draw with a mouse, touch or a pen; pictures are compressed automatically |
+| Organise | Titles, tags, favourites, Archive, Trash with undo, saved searches, templates and bulk actions |
+| Reminders (Windows) | Notifications with Snooze, even when the app is closed (optional scheduled task) |
+| Google Drive backup (built, not yet released) | Backs up to a hidden app folder in your own Drive, checks every upload, keeps the 3 newest backups per device and can back up once a day |
+| Backup and export | Complete ZIP backup and restore, version history for each note, Markdown and PDF export |
+| Move from Sticky Notes | One-click import of text, formatting, colours, dates and pictures from Windows Sticky Notes |
+| Live sync (optional, in development) | Google sign-in with sync through Supabase, which needs your own Supabase project |
+| Accessibility | Keyboard shortcuts throughout, high contrast, large text and reduced motion |
 
 ## Architecture
 
-```
-lib/
-├── main.dart          # App entry, multi-window bootstrap
-├── auth/              # Google sign-in and the desktop loopback OAuth callback
-├── data/              # Note model, local store, cloud sync, backup/export, image pipeline
-├── state/             # Notes controller and editor state
-├── desktop/           # Windows integration: windows, tray, auto-start, reminders
-├── ui/                # Pages, editor, dialogs, and widgets
-└── l10n/              # Localized strings (ARB)
-windows/runner/        # Native Win32 code (clipboard, window chrome)
-supabase/schema.sql    # Database tables, storage bucket, and RLS policies
-test/                  # Unit, widget, and golden tests
+```mermaid
+flowchart LR
+    User["Note windows and library"] --> Controller["Notes controller"]
+    Controller --> Local[("Local store (sembast)")]
+    Controller --> Backup["Backup archive (ZIP)"]
+    Backup --> Drive["Google Drive: hidden app folder"]
+    Backup --> Folder["File or folder backup"]
+    Controller -.->|"optional, in development"| Sync["Supabase sync"]
+    Controller --> Native["Windows: C++ clipboard bridge, reminders, windows"]
 ```
 
-Notes are always saved locally first. When sync is configured, each note carries a revision number. Edits upload in the background, remote changes arrive through Realtime or polling, and deletions leave tombstones so removed notes don't reappear on other devices.
+Every edit is saved to the local store first. Backups are built from that store into one archive that holds notes, formatting, pictures, drawings and history. The Google Drive backup signs in through your browser with OAuth 2.0 and PKCE and only asks for access to its own hidden app folder, so it cannot see the rest of your Drive.
 
-## Getting started
+## Design decisions and tradeoffs
 
-### Download
+| Decision | Why | Cost |
+| --- | --- | --- |
+| Save on the device first | Notes work offline and typing is never lost to a network error | Backup and sync are separate steps with their own setup |
+| Back up to the user's own Google Drive | No server for me to run or pay for, and notes stay in the user's account | A backup is a snapshot, not live sync between devices |
+| Only the hidden app folder (`drive.appdata` scope) | The app cannot read or change any of the user's other Drive files | Backups cannot be browsed in the Drive website |
+| Check every upload, keep the 3 newest per device | A broken upload never replaces a good backup, and Drive does not fill up | Older backups are deleted |
+| Restoring adds copies instead of replacing notes | A restore can never wipe what is on the device now | Restoring twice can create duplicates |
+| Daily backup keeps its sign-in in secure storage | Backups can run without signing in each time | Nothing runs while the app is closed |
+| A separate window for each note on Windows | It feels like real sticky notes | Startup has to restore many windows reliably |
 
-Download the portable Windows build from [**Releases**](https://github.com/Azrinfreeman/BetterNotes/releases/latest). Extract the whole archive to a folder and run `better_notes.exe`.
+## Testing and current status
 
-> The executable is not code-signed, so Windows SmartScreen may show a warning on first launch. Choose **More info → Run anyway**.
+- **177 automated tests pass, 1 skipped**, and `flutter analyze` is clean (run on 1 December 2026 with Flutter 3.47.9). They include the Google Drive backup tests, which run against a mocked Google service. The skipped test needs Windows Task Scheduler and runs only when turned on.
+- **1.1.3 is released** with a Windows installer. Version 1.1.4, with Google Drive backup, is built but not yet released.
+- **Not yet verified:** Google Drive backup with a real Google account (the Google Cloud project is not set up yet), the unattended daily backup, Android on a real phone, and Supabase sync with a live project.
+- The installer is not code-signed, so SmartScreen will warn.
 
-### Build from source
+## Roadmap
 
-Prerequisites: the [Flutter SDK](https://docs.flutter.dev/get-started/install). Building for Windows also needs Visual Studio with the "Desktop development with C++" workload and Windows Developer Mode.
+- [ ] Set up the Google Cloud project and test Drive backup with a real account
+- [ ] Release 1.1.4 with Google Drive backup
+- [ ] Pass Google's app review so anyone can sign in (until then, up to 100 invited test users)
+- [ ] Test the Android build on a real phone
+
+## Get started
+
+**Try it:** open the [browser demo](https://azrinfreeman.github.io/BetterNotes/demo/). Notes stay in your browser's storage.
+
+**Use it on Windows:** download the installer from [Releases](https://github.com/Azrinfreeman/BetterNotes/releases/latest) and run it. If SmartScreen warns, choose **More info**, then **Run anyway**.
+
+The [user guide](docs/USER_GUIDE.md) covers every feature, keyboard shortcuts, backups and sync setup.
+
+**Build from source:** install the [Flutter SDK](https://docs.flutter.dev/get-started/install). For Windows, also install Visual Studio with **Desktop development with C++** and turn on Developer Mode. Then run:
 
 ```powershell
-git clone https://github.com/Azrinfreeman/BetterNotes.git
-cd BetterNotes
 flutter pub get
-
-flutter run -d windows                 # Windows desktop
-flutter run -d chrome --web-port 5173  # Web
-```
-
-To build the public browser demo, run `flutter build web --base-href /BetterNotes/demo/`.
-The demo keeps notes in browser storage and opens without an account. The
-**BetterNotes web demo** workflow deploys the current `docs/` site alongside
-the app at `/BetterNotes/demo/`. For the first deployment, switch the
-repository's Pages source from the `docs/` branch folder to **GitHub Actions**.
-
-Without any configuration, the app runs entirely offline. To enable Google account sync, follow [Connect Google account sync](docs/USER_GUIDE.md#connect-google-account-sync), then pass your own Supabase project values:
-
-```powershell
-cp config.example.json config.local.json   # fill in your URL and publishable key
-flutter run -d windows --dart-define-from-file=config.local.json
-```
-
-### Run the tests
-
-```powershell
 flutter analyze
 flutter test
+flutter run -d windows
 ```
 
-## Platform support
+Without any settings the app runs fully offline. Google Drive backup needs your own Google OAuth client, and Supabase sync needs your own Supabase project. Both are explained in the [cloud backup notes](docs/notes/CLOUD_BACKUP_IMPLEMENTATION.md) and the [user guide](docs/USER_GUIDE.md#connect-google-account-sync).
 
-| Platform | Status |
+## Source map
+
+| Folder | What is inside |
 | --- | --- |
-| Windows | ✅ Primary target: multi-window notes, tray, reminders, installer |
-| Web | ✅ Supported |
-| Android | 🧪 Builds from source; not yet tested on devices |
-| iOS / macOS | 🧪 Project included; requires a Mac with Xcode |
-| Linux | 🧪 Project scaffold included |
+| `lib/data/` | Note model, local store, backup archive, Google Drive backup, Supabase sync and export |
+| `lib/state/` | Notes controller and editor state |
+| `lib/desktop/` | Windows integration: note windows, tray, reminders and start-up |
+| `lib/ui/` | Library, editor, settings and dialogs |
+| `windows/runner/` | Native C++ code for the clipboard and window handling |
+| `supabase/` | Database tables and row-level security rules for sync |
+| `test/` | Unit, widget and golden tests |
+| `docs/` | User guide, privacy policy, tutorials and the website |
+| `docs/notes/` | Cloud backup plan and UI design notes |
 
-## Documentation
-
-- [User guide](docs/USER_GUIDE.md): features, keyboard shortcuts, backups, and sync setup
-- [Cloud backup plan](CLOUD_BACKUP_IMPLEMENTATION.md): Google Drive and iCloud backup design
-- [Status](STATUS.md): development log and verification notes
-- [Startup and note restoration](docs/tutorial/startup-and-note-restoration.md): scheduling, failure recovery, diagnostics, and native benchmarks
+Development history is in [STATUS.md](STATUS.md).
 
 ## License
 
-Released under the [MIT License](LICENSE).
+[MIT](LICENSE).
