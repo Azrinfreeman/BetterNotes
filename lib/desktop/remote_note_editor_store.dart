@@ -175,6 +175,16 @@ class RemoteNoteEditorStore extends NoteEditorStore {
   }
 
   @override
+  Future<void> deleteRevision(String revisionId) async {
+    await _parent.invokeMethod<void>('delete_revision', revisionId);
+  }
+
+  @override
+  Future<void> clearRevisions(String noteId) async {
+    await _parent.invokeMethod<void>('clear_revisions', noteId);
+  }
+
+  @override
   Future<Note?> restoreRevision(String revisionId) async {
     final raw = await _parent.invokeMethod<Map<dynamic, dynamic>>(
       'restore_revision',

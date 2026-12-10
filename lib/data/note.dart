@@ -254,11 +254,12 @@ class Note {
   factory Note.fromJson(Map<String, dynamic> json) => Note(
     id: json['id'] as String,
     ownerId: json['owner_id'] as String,
-    delta:
-        json['content'] as List<dynamic>? ??
-        const [
-          {'insert': '\n'},
-        ],
+    delta: decodeNoteDelta(
+      json['content'] as List<dynamic>? ??
+          const [
+            {'insert': '\n'},
+          ],
+    ),
     plainText: json['plain_text'] as String? ?? '',
     colorIndex: (json['color_index'] as num?)?.toInt() ?? 0,
     images: (json['images'] as List<dynamic>? ?? const [])
@@ -343,3 +344,21 @@ List<String> normalizeTags(Iterable<String> tags) =>
     minutes: words == 0 ? 0 : (words / 200).ceil(),
   );
 }
+
+// StandardMessageCodec decodes nested maps as Map<Object?, Object?>.
+// Quill expects string-keyed maps in embeds and formatting attributes.
+Object? _decodeDeltaValue(Object? value) {
+  if (value is Map) {
+    return <String, dynamic>{
+      for (final entry in value.entries)
+        entry.key as String: _decodeDeltaValue(entry.value),
+    };
+  }
+  if (value is List) {
+    return decodeNoteDelta(value);
+  }
+  return value;
+}
+
+List<dynamic> decodeNoteDelta(List<dynamic> operations) =>
+    operations.map(_decodeDeltaValue).toList();

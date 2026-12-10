@@ -31,6 +31,12 @@ Future<NotesController> createStartupBenchmarkNotebook(int count) async {
             'insert': '$text\n',
             'attributes': {'bold': i.isEven},
           },
+          if (i == 1) ...[
+            {
+              'insert': {'image': 'startup-image'},
+            },
+            {'insert': '\n'},
+          ],
         ],
       ),
     );

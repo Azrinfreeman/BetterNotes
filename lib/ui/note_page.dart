@@ -9,12 +9,17 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_quill/flutter_quill.dart' as quill;
+// Only used to disable Quill's built-in Ctrl+F search (see customActions).
+// ignore: implementation_imports, invalid_use_of_internal_member
+import 'package:flutter_quill/src/editor/raw_editor/keyboard_shortcuts/editor_keyboard_shortcut_actions.dart'
+    show OpenSearchIntent;
 import 'package:image_picker/image_picker.dart';
 import 'package:pasteboard/pasteboard.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:window_manager/window_manager.dart';
 
 import '../l10n/l10n.dart';
+import '../data/app_log.dart';
 import '../data/clipboard_image.dart';
 import '../data/backup_files.dart' show saveBackupFile;
 import '../data/markdown_export.dart';
@@ -83,6 +88,7 @@ class _NotePageState extends State<NotePage> with WidgetsBindingObserver {
   Timer? _saveTimer;
   bool _closing = false;
   bool _closeInProgress = false;
+  bool _deleting = false;
   Timer? _headerTimer;
   bool _headerHovered = false;
   bool _headerFocused = false;
@@ -95,6 +101,7 @@ class _NotePageState extends State<NotePage> with WidgetsBindingObserver {
   late String _observedDocument;
   late String _savedDocument;
   bool _disposed = false;
+  bool _editorInitialized = false;
 
   bool get _desktopNote =>
       !kIsWeb &&
@@ -110,7 +117,17 @@ class _NotePageState extends State<NotePage> with WidgetsBindingObserver {
   @override
   void initState() {
     super.initState();
-    final note = widget.controller.noteById(widget.noteId)!;
+    final note = widget.controller.noteById(widget.noteId);
+    if (note == null) {
+      return;
+    }
+    final quill.Document document;
+    try {
+      document = quill.Document.fromJson(note.delta);
+    } catch (_, stack) {
+      AppLog.write('ERROR', 'Could not load note document', null, stack);
+      return;
+    }
     _observedDocument = _savedDocument = jsonEncode(note.delta);
     _inlineIds.addAll(inlineImageIds(note.delta));
     _editor = NoteQuillController(
@@ -120,7 +137,7 @@ class _NotePageState extends State<NotePage> with WidgetsBindingObserver {
           _message(context.l10n.noteCouldNotCompleteThatAction('$error'));
         }
       },
-      document: quill.Document.fromJson(note.delta),
+      document: document,
       selection: const TextSelection.collapsed(offset: 0),
       config: quill.QuillControllerConfig(
         // Quill's paste hook serializes image handling with normal text paste.
@@ -136,6 +153,7 @@ class _NotePageState extends State<NotePage> with WidgetsBindingObserver {
     WidgetsBinding.instance.addObserver(this);
     widget.closeRequests?.addListener(_onExternalClose);
     HardwareKeyboard.instance.addHandler(_handleAppKey);
+    _editorInitialized = true;
     if (_desktopNote) {
       _hideHeaderLater();
       unawaited(_readAlwaysOnTop());
@@ -395,7 +413,9 @@ class _NotePageState extends State<NotePage> with WidgetsBindingObserver {
     PopupMenuItem(
       value: 'favorite',
       child: Text(
-        note.favorite ? context.l10n.notesHomeRemoveFavorite : 'Favorite',
+        note.favorite
+            ? context.l10n.notesHomeRemoveFavorite
+            : context.l10n.noteFavorite,
       ),
     ),
     PopupMenuItem(
@@ -434,10 +454,12 @@ class _NotePageState extends State<NotePage> with WidgetsBindingObserver {
 
   String _statsLabel() {
     final stats = textStats(_editor.document.toPlainText());
-    String plural(int n, String word) => '$n $word${n == 1 ? '' : 's'}';
-    return '${plural(stats.words, 'word')} · '
-        '${plural(stats.characters, 'character')}'
-        '${stats.minutes > 0 ? ' · ${stats.minutes} min read' : ''}';
+    final l10n = context.l10n;
+    return [
+      l10n.noteWordsCount(stats.words),
+      l10n.noteCharactersCount(stats.characters),
+      if (stats.minutes > 0) l10n.noteMinutesRead(stats.minutes),
+    ].join(' · ');
   }
 
   Future<void> _headerMenuAction(String value, Note note) async {
@@ -636,14 +658,16 @@ class _NotePageState extends State<NotePage> with WidgetsBindingObserver {
   @override
   void dispose() {
     _disposed = true;
-    widget.controller.unregisterEditor(widget.noteId);
-    WidgetsBinding.instance.removeObserver(this);
-    _headerTimer?.cancel();
-    _saveTimer?.cancel();
-    widget.closeRequests?.removeListener(_onExternalClose);
-    HardwareKeyboard.instance.removeHandler(_handleAppKey);
-    _editor.removeListener(_scheduleSave);
-    _editor.dispose();
+    if (_editorInitialized) {
+      widget.controller.unregisterEditor(widget.noteId);
+      WidgetsBinding.instance.removeObserver(this);
+      _headerTimer?.cancel();
+      _saveTimer?.cancel();
+      widget.closeRequests?.removeListener(_onExternalClose);
+      HardwareKeyboard.instance.removeHandler(_handleAppKey);
+      _editor.removeListener(_scheduleSave);
+      _editor.dispose();
+    }
     _editorFocus.dispose();
     _findText.dispose();
     _findFocus.dispose();
@@ -654,7 +678,9 @@ class _NotePageState extends State<NotePage> with WidgetsBindingObserver {
     if (_closeInProgress) return;
     _closeInProgress = true;
     try {
-      await _flush();
+      if (_editorInitialized) {
+        await _flush();
+      }
       if (!mounted) return;
       setState(() => _closing = true);
       if (widget.onClose != null) {
@@ -674,62 +700,68 @@ class _NotePageState extends State<NotePage> with WidgetsBindingObserver {
   }
 
   Future<void> _delete(Note note) async {
-    if (widget.controller.confirmDelete) {
-      final result = await showDialog<bool>(
-        context: context,
-        builder: (context) => AlertDialog(
-          title: Text(context.l10n.noteDeleteThisNote),
-          content: Text(context.l10n.noteMoveThisNoteToTrash),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(context, false),
-              child: Text(context.l10n.bulkCancel),
-            ),
-            FilledButton(
-              onPressed: () => Navigator.pop(context, true),
-              child: Text(context.l10n.noteDelete),
-            ),
-          ],
-        ),
-      );
-      if (result != true) return;
-    }
+    if (_deleting || _closing) return;
+    _deleting = true;
     try {
-      await _flush();
-      await widget.controller.delete(
-        widget.controller.noteById(note.id) ?? note,
-      );
-      _closing = true;
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(context.l10n.noteMovedToTrash),
-            // A snackbar with an action stays until dismissed unless told not to.
-            persist: false,
-            duration: const Duration(seconds: 6),
-            action: SnackBarAction(
-              label: context.l10n.noteUndo,
-              onPressed: () async {
-                try {
-                  await widget.controller.restore(note.id);
-                } catch (error) {
-                  if (mounted) {
-                    _message(context.l10n.noteCouldNotRestore('$error'));
-                  }
-                }
-              },
-            ),
+      if (widget.controller.confirmDelete) {
+        final result = await showDialog<bool>(
+          context: context,
+          builder: (context) => AlertDialog(
+            title: Text(context.l10n.noteDeleteThisNote),
+            content: Text(context.l10n.noteMoveThisNoteToTrash),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(context, false),
+                child: Text(context.l10n.bulkCancel),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.pop(context, true),
+                child: Text(context.l10n.noteDelete),
+              ),
+            ],
           ),
         );
+        if (result != true) return;
       }
-      if (widget.onClose != null) {
-        await widget.onClose!();
-      } else if (mounted) {
-        Navigator.of(context).pop();
+      try {
+        await _flush();
+        await widget.controller.delete(
+          widget.controller.noteById(note.id) ?? note,
+        );
+        _closing = true;
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(context.l10n.noteMovedToTrash),
+              // A snackbar with an action stays until dismissed unless told not to.
+              persist: false,
+              duration: const Duration(seconds: 6),
+              action: SnackBarAction(
+                label: context.l10n.noteUndo,
+                onPressed: () async {
+                  try {
+                    await widget.controller.restore(note.id);
+                  } catch (error) {
+                    if (mounted) {
+                      _message(context.l10n.noteCouldNotRestore('$error'));
+                    }
+                  }
+                },
+              ),
+            ),
+          );
+        }
+        if (widget.onClose != null) {
+          await widget.onClose!();
+        } else if (mounted) {
+          Navigator.of(context).pop();
+        }
+      } catch (error) {
+        _closing = false;
+        if (mounted) _message(context.l10n.noteCouldNotMoveToTrash('$error'));
       }
-    } catch (error) {
-      _closing = false;
-      if (mounted) _message(context.l10n.noteCouldNotMoveToTrash('$error'));
+    } finally {
+      _deleting = false;
     }
   }
 
@@ -921,6 +953,33 @@ class _NotePageState extends State<NotePage> with WidgetsBindingObserver {
   Widget build(BuildContext context) => AnimatedBuilder(
     animation: widget.controller,
     builder: (context, _) {
+      if (!_editorInitialized) {
+        return Scaffold(
+          body: Center(
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.all(24),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    context.l10n.noteEditorLoadFailed,
+                    style: Theme.of(context).textTheme.titleLarge,
+                  ),
+                  const SizedBox(height: 8),
+                  Text(context.l10n.noteEditorLoadFailedDetails),
+                  const SizedBox(height: 16),
+                  FilledButton(
+                    autofocus: true,
+                    onPressed: _close,
+                    child: Text(context.l10n.noteDesktopHeaderCloseNote),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        );
+      }
       final note = widget.controller.noteById(widget.noteId);
       if (note == null) return const SizedBox.shrink();
       final noteColor = noteSurface(context, note.colorIndex, chrome: true);
@@ -934,438 +993,431 @@ class _NotePageState extends State<NotePage> with WidgetsBindingObserver {
         onPopInvokedWithResult: (didPop, result) {
           if (!didPop) unawaited(_close());
         },
-        child: CallbackShortcuts(
-          bindings: {
-            const SingleActivator(LogicalKeyboardKey.keyW, control: true):
-                _close,
-            const SingleActivator(LogicalKeyboardKey.keyD, control: true): () =>
-                _delete(note),
-          },
-          child: Focus(
-            autofocus: true,
-            child: Scaffold(
-              backgroundColor: Theme.of(context).colorScheme.surface,
-              appBar: _desktopNote
-                  ? NoteDesktopHeader(
-                      note: note,
-                      visible: _headerVisible || _keepHeaderVisible,
-                      alwaysOnTop: _alwaysOnTop,
-                      menuItems: [
-                        ..._organizationItems(note),
-                        PopupMenuItem(
-                          value: 'minimize',
-                          child: Text(context.l10n.windowChromeMinimize),
-                        ),
-                        PopupMenuItem(
-                          value: 'share',
-                          child: Text(context.l10n.noteShareText),
-                        ),
-                        PopupMenuItem(
-                          value: 'delete',
-                          child: Text(context.l10n.noteDeleteNote),
-                        ),
-                      ],
-                      onHover: (hovered) {
-                        _headerHovered = hovered;
-                        hovered ? _showHeader() : _hideHeaderLater();
-                      },
-                      onFocusChange: (focused) {
-                        _headerFocused = focused;
-                        focused ? _showHeader() : _hideHeaderLater();
-                      },
-                      onNewNote: widget.onNewNote == null
-                          ? null
-                          : () => unawaited(widget.onNewNote!()),
-                      onChangeColor: () => _changeColor(note),
-                      onToggleAlwaysOnTop: _toggleAlwaysOnTop,
-                      onMenuOpened: () => _setHeaderBusy(true),
-                      onMenuCanceled: () => _setHeaderBusy(false),
-                      onMenuSelected: (value) =>
-                          unawaited(_headerMenuAction(value, note)),
-                      onClose: _close,
-                    )
-                  : AppBar(
-                      leading: IconButton(
-                        tooltip: context.l10n.noteDesktopHeaderCloseNote,
-                        icon: const Icon(Icons.arrow_back),
-                        onPressed: _close,
+        // Ctrl+W/Ctrl+D are handled once, by _handleAppKey. A second
+        // CallbackShortcuts layer here fired them again (double dialogs).
+        child: Focus(
+          autofocus: true,
+          child: Scaffold(
+            backgroundColor: Theme.of(context).colorScheme.surface,
+            appBar: _desktopNote
+                ? NoteDesktopHeader(
+                    note: note,
+                    visible: _headerVisible || _keepHeaderVisible,
+                    alwaysOnTop: _alwaysOnTop,
+                    menuItems: [
+                      ..._organizationItems(note),
+                      PopupMenuItem(
+                        value: 'minimize',
+                        child: Text(context.l10n.windowChromeMinimize),
                       ),
-                      title: Text(
-                        note.displayTitle,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
+                      PopupMenuItem(
+                        value: 'share',
+                        child: Text(context.l10n.noteShareText),
                       ),
-                      actions: [
-                        IconButton(
-                          tooltip: context.l10n.noteDesktopHeaderChangeColor,
-                          icon: const Icon(Icons.palette_outlined),
-                          onPressed: () => _changeColor(note),
-                        ),
-                        PopupMenuButton<String>(
-                          tooltip: context.l10n.noteDesktopHeaderMoreActions,
-                          onSelected: (value) async {
-                            if (value == 'share') {
-                              await SharePlus.instance.share(
-                                ShareParams(text: note.textForExport),
-                              );
-                            } else if (value == 'delete') {
-                              await _delete(note);
-                            } else {
-                              await _organizationAction(value, note);
-                            }
-                          },
-                          itemBuilder: (_) => [
-                            ..._organizationItems(note),
-                            PopupMenuItem(
-                              value: 'share',
-                              child: Text(context.l10n.noteShareText),
-                            ),
-                            PopupMenuItem(
-                              value: 'delete',
-                              child: Text(context.l10n.noteDeleteNote),
-                            ),
-                          ],
-                        ),
-                        const SizedBox(width: 8),
-                      ],
-                      bottom: PreferredSize(
-                        preferredSize: const Size.fromHeight(5),
-                        child: Container(height: 1, color: noteColor),
+                      PopupMenuItem(
+                        value: 'delete',
+                        child: Text(context.l10n.noteDeleteNote),
                       ),
+                    ],
+                    onHover: (hovered) {
+                      _headerHovered = hovered;
+                      hovered ? _showHeader() : _hideHeaderLater();
+                    },
+                    onFocusChange: (focused) {
+                      _headerFocused = focused;
+                      focused ? _showHeader() : _hideHeaderLater();
+                    },
+                    onNewNote: widget.onNewNote == null
+                        ? null
+                        : () => unawaited(widget.onNewNote!()),
+                    onChangeColor: () => _changeColor(note),
+                    onToggleAlwaysOnTop: _toggleAlwaysOnTop,
+                    onMenuOpened: () => _setHeaderBusy(true),
+                    onMenuCanceled: () => _setHeaderBusy(false),
+                    onMenuSelected: (value) =>
+                        unawaited(_headerMenuAction(value, note)),
+                    onClose: _close,
+                  )
+                : AppBar(
+                    leading: IconButton(
+                      tooltip: context.l10n.noteDesktopHeaderCloseNote,
+                      icon: const Icon(Icons.arrow_back),
+                      onPressed: _close,
                     ),
-              body: Listener(
-                onPointerDown: (event) {
-                  if (event.kind == PointerDeviceKind.touch && !_touchHeader) {
-                    setState(() => _touchHeader = true);
-                    _showHeader();
-                  }
-                },
-                child: SafeArea(
-                  child: Center(
-                    child: ConstrainedBox(
-                      constraints: const BoxConstraints.expand(),
-                      child: Column(
-                        children: [
-                          if (widget.controller case final store
-                              when store
-                                          .noteById(widget.noteId)
-                                          ?.reminderFired ==
-                                      true &&
-                                  store.noteById(widget.noteId)?.remindAt !=
-                                      null)
-                            Padding(
-                              padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
-                              child: ReminderBanner(
-                                store: store,
-                                note: store.noteById(widget.noteId)!,
-                              ),
-                            ),
-                          if (_finding)
-                            FindBar(
-                              textController: _findText,
-                              focusNode: _findFocus,
-                              matches: _matches.length,
-                              index: _matchIndex,
-                              onQueryChanged: () =>
-                                  _updateMatches(select: true),
-                              onStep: _nextMatch,
-                              onClose: _dismissFind,
-                            ),
-                          Expanded(
-                            child: LayoutBuilder(
-                              builder: (context, viewport) => SingleChildScrollView(
-                                padding: const EdgeInsets.all(20),
-                                child: Column(
-                                  crossAxisAlignment:
-                                      CrossAxisAlignment.stretch,
-                                  children: [
-                                    for (final imageId in note.images.where(
-                                      (id) => !_inlineIds.contains(id),
-                                    ))
-                                      NoteImageCard(
-                                        controller: widget.controller,
-                                        noteId: note.id,
-                                        imageId: imageId,
-                                        onRemove: () =>
-                                            widget.controller.removeImage(
-                                              widget.controller.noteById(
-                                                note.id,
-                                              )!,
-                                              imageId,
-                                            ),
-                                      ),
-                                    if (note.strokes.isNotEmpty)
-                                      InkPreview(
-                                        strokes: note.strokes,
-                                        onTap: () => _editInk(note),
-                                      ),
-                                    Listener(
-                                      onPointerDown: (event) =>
-                                          _secondaryPointer =
-                                              event.kind ==
-                                                  PointerDeviceKind.mouse &&
-                                              event.buttons ==
-                                                  kSecondaryMouseButton,
-                                      onPointerUp: (event) {
-                                        if (!_secondaryPointer ||
-                                            !_desktopEditorMenu) {
-                                          return;
-                                        }
-                                        _secondaryPointer = false;
-                                        // Let Quill finish selecting the clicked word.
-                                        final position = event.position;
-                                        WidgetsBinding.instance
-                                            .addPostFrameCallback((_) {
-                                              if (mounted) {
-                                                unawaited(
-                                                  _showEditorMenu(position),
-                                                );
-                                              }
-                                            });
-                                        WidgetsBinding.instance.scheduleFrame();
-                                      },
-                                      child: ConstrainedBox(
-                                        constraints: BoxConstraints(
-                                          minHeight: (viewport.maxHeight - 40)
-                                              .clamp(120.0, double.infinity),
-                                        ),
-                                        child: quill.QuillEditor.basic(
-                                          key: _quillKey,
-                                          controller: _editor,
-                                          focusNode: _editorFocus,
-                                          config: quill.QuillEditorConfig(
-                                            scrollable: false,
-                                            // Windows/desktop uses _showEditorMenu: its
-                                            // popup route is reliable in note windows,
-                                            // where the overlay menu ignored clicks.
-                                            contextMenuBuilder:
-                                                (
-                                                  context,
-                                                  state,
-                                                ) => _desktopEditorMenu
-                                                ? const SizedBox.shrink()
-                                                : AdaptiveTextSelectionToolbar.buttonItems(
-                                                    anchors: state
-                                                        .contextMenuAnchors,
-                                                    buttonItems: [
-                                                      ...state
-                                                          .contextMenuButtonItems,
-                                                      ContextMenuButtonItem(
-                                                        label: context
-                                                            .l10n
-                                                            .notePastePlain,
-                                                        onPressed: () {
-                                                          state.hideToolbar();
-                                                          unawaited(
-                                                            _pastePlainText(),
-                                                          );
-                                                        },
-                                                      ),
-                                                      if (!_editor
-                                                          .selection
-                                                          .isCollapsed)
-                                                        ContextMenuButtonItem(
-                                                          label: context
-                                                              .l10n
-                                                              .noteDesktopHeaderChangeColor,
-                                                          onPressed: () {
-                                                            state.hideToolbar();
-                                                            _chooseTextColor(
-                                                              quill
-                                                                  .Attribute
-                                                                  .color,
-                                                            );
-                                                          },
-                                                        ),
-                                                    ],
-                                                  ),
-                                            embedBuilders: [
-                                              NoteImageEmbedBuilder(
-                                                store: widget.controller,
-                                                noteId: note.id,
-                                                onRemove: _removeInlineImage,
-                                              ),
-                                            ],
-                                            placeholder:
-                                                context.l10n.noteWriteANote,
-                                            padding: const EdgeInsets.all(4),
-                                            // Resolve Windows Backspace in the editor's
-                                            // own Actions scope, including held-key repeats.
-                                            customShortcuts:
-                                                !kIsWeb &&
-                                                    defaultTargetPlatform ==
-                                                        TargetPlatform.windows
-                                                ? const {
-                                                    SingleActivator(
-                                                      LogicalKeyboardKey
-                                                          .backspace,
-                                                    ): DeleteCharacterIntent(
-                                                      forward: false,
-                                                    ),
-                                                    SingleActivator(
-                                                      LogicalKeyboardKey
-                                                          .backspace,
-                                                      shift: true,
-                                                    ): DeleteCharacterIntent(
-                                                      forward: false,
-                                                    ),
-                                                    SingleActivator(
-                                                      LogicalKeyboardKey
-                                                          .backspace,
-                                                      control: true,
-                                                    ): DeleteToNextWordBoundaryIntent(
-                                                      forward: false,
-                                                    ),
-                                                  }
-                                                : null,
-                                          ),
-                                        ),
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                            ),
+                    title: Text(
+                      note.displayTitle,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                    actions: [
+                      IconButton(
+                        tooltip: context.l10n.noteDesktopHeaderChangeColor,
+                        icon: const Icon(Icons.palette_outlined),
+                        onPressed: () => _changeColor(note),
+                      ),
+                      PopupMenuButton<String>(
+                        tooltip: context.l10n.noteDesktopHeaderMoreActions,
+                        onSelected: (value) async {
+                          if (value == 'share') {
+                            await SharePlus.instance.share(
+                              ShareParams(text: note.textForExport),
+                            );
+                          } else if (value == 'delete') {
+                            await _delete(note);
+                          } else {
+                            await _organizationAction(value, note);
+                          }
+                        },
+                        itemBuilder: (_) => [
+                          ..._organizationItems(note),
+                          PopupMenuItem(
+                            value: 'share',
+                            child: Text(context.l10n.noteShareText),
                           ),
-                          NotesChrome(
-                            child: Column(
-                              children: [
-                                if (_saveError != null)
-                                  Semantics(
-                                    liveRegion: true,
-                                    child: ListTile(
-                                      dense: true,
-                                      title: Text(
-                                        context
-                                            .l10n
-                                            .noteSaveFailedKeepEditingOr,
-                                      ),
-                                      trailing: TextButton(
-                                        onPressed: _autoSave,
-                                        child: Text(context.l10n.noteRetry),
-                                      ),
-                                    ),
-                                  ),
-                                quill.QuillSimpleToolbar(
-                                  controller: _editor,
-                                  config: const quill.QuillSimpleToolbarConfig(
-                                    showFontFamily: false,
-                                    showFontSize: false,
-                                    showSmallButton: false,
-                                    showLineHeightButton: false,
-                                    showInlineCode: false,
-                                    showColorButton: false,
-                                    showBackgroundColorButton: false,
-                                    showClearFormat: false,
-                                    showAlignmentButtons: false,
-                                    showHeaderStyle: false,
-                                    showListNumbers: false,
-                                    showListCheck: true,
-                                    showCodeBlock: false,
-                                    showQuote: false,
-                                    showIndent: false,
-                                    showLink: false,
-                                    showDirection: false,
-                                    showSearchButton: false,
-                                    showSubscript: false,
-                                    showSuperscript: false,
-                                    showDividers: false,
-                                    multiRowsDisplay: true,
-                                  ),
-                                ),
-                                NotesSpringPanel(
-                                  open: _showTextStyle,
-                                  child: TextStylePanel(
-                                    editor: _editor,
-                                    onChooseColor: _chooseTextColor,
-                                  ),
-                                ),
-                                Row(
-                                  children: [
-                                    IconButton(
-                                      tooltip:
-                                          context.l10n.noteTextStyleOptions,
-                                      isSelected: _showTextStyle,
-                                      icon: const Icon(Icons.text_format),
-                                      onPressed: () => setState(() {
-                                        _showTextStyle = !_showTextStyle;
-                                      }),
-                                    ),
-                                    IconButton(
-                                      tooltip: context.l10n.noteAddImage,
-                                      icon: const Icon(
-                                        Icons.add_photo_alternate_outlined,
-                                      ),
-                                      onPressed: () =>
-                                          _pickImage(ImageSource.gallery),
-                                    ),
-                                    IconButton(
-                                      tooltip: context
-                                          .l10n
-                                          .notePasteImageFromClipboard,
-                                      icon: const Icon(
-                                        Icons.content_paste_outlined,
-                                      ),
-                                      onPressed: _pasteImage,
-                                    ),
-                                    if (!kIsWeb &&
-                                        (defaultTargetPlatform ==
-                                                TargetPlatform.android ||
-                                            defaultTargetPlatform ==
-                                                TargetPlatform.iOS))
-                                      IconButton(
-                                        tooltip: context.l10n.noteTakePhoto,
-                                        icon: const Icon(
-                                          Icons.camera_alt_outlined,
-                                        ),
-                                        onPressed: () =>
-                                            _pickImage(ImageSource.camera),
-                                      ),
-                                    IconButton(
-                                      tooltip: context.l10n.noteDraw,
-                                      icon: const Icon(Icons.draw_outlined),
-                                      onPressed: () => _editInk(note),
-                                    ),
-                                    Expanded(
-                                      child: Padding(
-                                        padding: const EdgeInsets.only(
-                                          right: 16,
-                                        ),
-                                        child: Align(
-                                          alignment: Alignment.centerRight,
-                                          child: _addingImage || _saving != null
-                                              ? SizedBox(
-                                                  width: 18,
-                                                  height: 18,
-                                                  child:
-                                                      CircularProgressIndicator(
-                                                        strokeWidth: 2,
-                                                        semanticsLabel: context
-                                                            .l10n
-                                                            .noteSavingLocally,
-                                                      ),
-                                                )
-                                              : Semantics(
-                                                  child: Tooltip(
-                                                    message: saveStatus,
-                                                    child: Text(
-                                                      saveStatus,
-                                                      maxLines: 1,
-                                                      overflow:
-                                                          TextOverflow.ellipsis,
-                                                    ),
-                                                  ),
-                                                ),
-                                        ),
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ],
-                            ),
+                          PopupMenuItem(
+                            value: 'delete',
+                            child: Text(context.l10n.noteDeleteNote),
                           ),
                         ],
                       ),
+                      const SizedBox(width: 8),
+                    ],
+                    bottom: PreferredSize(
+                      preferredSize: const Size.fromHeight(5),
+                      child: Container(height: 1, color: noteColor),
+                    ),
+                  ),
+            body: Listener(
+              onPointerDown: (event) {
+                if (event.kind == PointerDeviceKind.touch && !_touchHeader) {
+                  setState(() => _touchHeader = true);
+                  _showHeader();
+                }
+              },
+              child: SafeArea(
+                child: Center(
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints.expand(),
+                    child: Column(
+                      children: [
+                        if (widget.controller case final store
+                            when store.noteById(widget.noteId)?.reminderFired ==
+                                    true &&
+                                store.noteById(widget.noteId)?.remindAt != null)
+                          Padding(
+                            padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+                            child: ReminderBanner(
+                              store: store,
+                              note: store.noteById(widget.noteId)!,
+                            ),
+                          ),
+                        if (_finding)
+                          FindBar(
+                            textController: _findText,
+                            focusNode: _findFocus,
+                            matches: _matches.length,
+                            index: _matchIndex,
+                            onQueryChanged: () => _updateMatches(select: true),
+                            onStep: _nextMatch,
+                            onClose: _dismissFind,
+                          ),
+                        Expanded(
+                          child: LayoutBuilder(
+                            builder: (context, viewport) => SingleChildScrollView(
+                              padding: const EdgeInsets.all(20),
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.stretch,
+                                children: [
+                                  for (final imageId in note.images.where(
+                                    (id) => !_inlineIds.contains(id),
+                                  ))
+                                    NoteImageCard(
+                                      controller: widget.controller,
+                                      noteId: note.id,
+                                      imageId: imageId,
+                                      onRemove: () =>
+                                          widget.controller.removeImage(
+                                            widget.controller.noteById(
+                                              note.id,
+                                            )!,
+                                            imageId,
+                                          ),
+                                    ),
+                                  if (note.strokes.isNotEmpty)
+                                    InkPreview(
+                                      strokes: note.strokes,
+                                      onTap: () => _editInk(note),
+                                    ),
+                                  Listener(
+                                    onPointerDown: (event) =>
+                                        _secondaryPointer =
+                                            event.kind ==
+                                                PointerDeviceKind.mouse &&
+                                            event.buttons ==
+                                                kSecondaryMouseButton,
+                                    onPointerUp: (event) {
+                                      if (!_secondaryPointer ||
+                                          !_desktopEditorMenu) {
+                                        return;
+                                      }
+                                      _secondaryPointer = false;
+                                      // Let Quill finish selecting the clicked word.
+                                      final position = event.position;
+                                      WidgetsBinding.instance
+                                          .addPostFrameCallback((_) {
+                                            if (mounted) {
+                                              unawaited(
+                                                _showEditorMenu(position),
+                                              );
+                                            }
+                                          });
+                                      WidgetsBinding.instance.scheduleFrame();
+                                    },
+                                    child: ConstrainedBox(
+                                      constraints: BoxConstraints(
+                                        minHeight: (viewport.maxHeight - 40)
+                                            .clamp(120.0, double.infinity),
+                                      ),
+                                      child: quill.QuillEditor.basic(
+                                        key: _quillKey,
+                                        controller: _editor,
+                                        focusNode: _editorFocus,
+                                        config: quill.QuillEditorConfig(
+                                          scrollable: false,
+                                          // Windows/desktop uses _showEditorMenu: its
+                                          // popup route is reliable in note windows,
+                                          // where the overlay menu ignored clicks.
+                                          contextMenuBuilder:
+                                              (
+                                                context,
+                                                state,
+                                              ) => _desktopEditorMenu
+                                              ? const SizedBox.shrink()
+                                              : AdaptiveTextSelectionToolbar.buttonItems(
+                                                  anchors:
+                                                      state.contextMenuAnchors,
+                                                  buttonItems: [
+                                                    ...state
+                                                        .contextMenuButtonItems,
+                                                    ContextMenuButtonItem(
+                                                      label: context
+                                                          .l10n
+                                                          .notePastePlain,
+                                                      onPressed: () {
+                                                        state.hideToolbar();
+                                                        unawaited(
+                                                          _pastePlainText(),
+                                                        );
+                                                      },
+                                                    ),
+                                                    if (!_editor
+                                                        .selection
+                                                        .isCollapsed)
+                                                      ContextMenuButtonItem(
+                                                        label: context
+                                                            .l10n
+                                                            .noteDesktopHeaderChangeColor,
+                                                        onPressed: () {
+                                                          state.hideToolbar();
+                                                          _chooseTextColor(
+                                                            quill
+                                                                .Attribute
+                                                                .color,
+                                                          );
+                                                        },
+                                                      ),
+                                                  ],
+                                                ),
+                                          embedBuilders: [
+                                            NoteImageEmbedBuilder(
+                                              store: widget.controller,
+                                              noteId: note.id,
+                                              onRemove: _removeInlineImage,
+                                            ),
+                                          ],
+                                          placeholder:
+                                              context.l10n.noteWriteANote,
+                                          padding: const EdgeInsets.all(4),
+                                          // Ctrl+F belongs to the app (find
+                                          // notes, handled in _handleAppKey);
+                                          // Quill's own search must not open.
+                                          customActions: {
+                                            OpenSearchIntent:
+                                                CallbackAction<
+                                                  OpenSearchIntent
+                                                >(onInvoke: (_) => null),
+                                          },
+                                          // Resolve Windows Backspace in the editor's
+                                          // own Actions scope, including held-key repeats.
+                                          customShortcuts:
+                                              !kIsWeb &&
+                                                  defaultTargetPlatform ==
+                                                      TargetPlatform.windows
+                                              ? const {
+                                                  SingleActivator(
+                                                    LogicalKeyboardKey
+                                                        .backspace,
+                                                  ): DeleteCharacterIntent(
+                                                    forward: false,
+                                                  ),
+                                                  SingleActivator(
+                                                    LogicalKeyboardKey
+                                                        .backspace,
+                                                    shift: true,
+                                                  ): DeleteCharacterIntent(
+                                                    forward: false,
+                                                  ),
+                                                  SingleActivator(
+                                                    LogicalKeyboardKey
+                                                        .backspace,
+                                                    control: true,
+                                                  ): DeleteToNextWordBoundaryIntent(
+                                                    forward: false,
+                                                  ),
+                                                }
+                                              : null,
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                        ),
+                        NotesChrome(
+                          child: Column(
+                            children: [
+                              if (_saveError != null)
+                                Semantics(
+                                  liveRegion: true,
+                                  child: ListTile(
+                                    dense: true,
+                                    title: Text(
+                                      context.l10n.noteSaveFailedKeepEditingOr,
+                                    ),
+                                    trailing: TextButton(
+                                      onPressed: _autoSave,
+                                      child: Text(context.l10n.noteRetry),
+                                    ),
+                                  ),
+                                ),
+                              quill.QuillSimpleToolbar(
+                                controller: _editor,
+                                config: const quill.QuillSimpleToolbarConfig(
+                                  showFontFamily: false,
+                                  showFontSize: false,
+                                  showSmallButton: false,
+                                  showLineHeightButton: false,
+                                  showInlineCode: false,
+                                  showColorButton: false,
+                                  showBackgroundColorButton: false,
+                                  showClearFormat: false,
+                                  showAlignmentButtons: false,
+                                  showHeaderStyle: false,
+                                  showListNumbers: false,
+                                  showListCheck: true,
+                                  showCodeBlock: false,
+                                  showQuote: false,
+                                  showIndent: false,
+                                  showLink: false,
+                                  showDirection: false,
+                                  showSearchButton: false,
+                                  showSubscript: false,
+                                  showSuperscript: false,
+                                  showDividers: false,
+                                  multiRowsDisplay: true,
+                                ),
+                              ),
+                              NotesSpringPanel(
+                                open: _showTextStyle,
+                                child: TextStylePanel(
+                                  editor: _editor,
+                                  onChooseColor: _chooseTextColor,
+                                ),
+                              ),
+                              Row(
+                                children: [
+                                  IconButton(
+                                    tooltip: context.l10n.noteTextStyleOptions,
+                                    isSelected: _showTextStyle,
+                                    icon: const Icon(Icons.text_format),
+                                    onPressed: () => setState(() {
+                                      _showTextStyle = !_showTextStyle;
+                                    }),
+                                  ),
+                                  IconButton(
+                                    tooltip: context.l10n.noteAddImage,
+                                    icon: const Icon(
+                                      Icons.add_photo_alternate_outlined,
+                                    ),
+                                    onPressed: () =>
+                                        _pickImage(ImageSource.gallery),
+                                  ),
+                                  IconButton(
+                                    tooltip: context
+                                        .l10n
+                                        .notePasteImageFromClipboard,
+                                    icon: const Icon(
+                                      Icons.content_paste_outlined,
+                                    ),
+                                    onPressed: _pasteImage,
+                                  ),
+                                  if (!kIsWeb &&
+                                      (defaultTargetPlatform ==
+                                              TargetPlatform.android ||
+                                          defaultTargetPlatform ==
+                                              TargetPlatform.iOS))
+                                    IconButton(
+                                      tooltip: context.l10n.noteTakePhoto,
+                                      icon: const Icon(
+                                        Icons.camera_alt_outlined,
+                                      ),
+                                      onPressed: () =>
+                                          _pickImage(ImageSource.camera),
+                                    ),
+                                  IconButton(
+                                    tooltip: context.l10n.noteDraw,
+                                    icon: const Icon(Icons.draw_outlined),
+                                    onPressed: () => _editInk(note),
+                                  ),
+                                  Expanded(
+                                    child: Padding(
+                                      padding: const EdgeInsets.only(right: 16),
+                                      child: Align(
+                                        alignment: Alignment.centerRight,
+                                        child: _addingImage || _saving != null
+                                            ? SizedBox(
+                                                width: 18,
+                                                height: 18,
+                                                child:
+                                                    CircularProgressIndicator(
+                                                      strokeWidth: 2,
+                                                      semanticsLabel: context
+                                                          .l10n
+                                                          .noteSavingLocally,
+                                                    ),
+                                              )
+                                            : Semantics(
+                                                child: Tooltip(
+                                                  message: saveStatus,
+                                                  child: Text(
+                                                    saveStatus,
+                                                    maxLines: 1,
+                                                    overflow:
+                                                        TextOverflow.ellipsis,
+                                                  ),
+                                                ),
+                                              ),
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
                     ),
                   ),
                 ),

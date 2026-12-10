@@ -8,7 +8,7 @@ BetterNotes keeps the feel of desktop sticky notes: each note opens in its own s
 
 [**▶ Try it in your browser**](https://azrinfreeman.github.io/BetterNotes/demo/) · no account needed, notes stay in your browser
 
-[**⬇️ Download for Windows (v1.1.3)**](https://github.com/Azrinfreeman/BetterNotes/releases/latest) · Windows 10 or 11, x64
+[**⬇️ Download for Windows**](https://github.com/Azrinfreeman/BetterNotes/releases/latest) · Windows 10 or 11, x64
 
 | Library | Formatting |
 | --- | --- |
@@ -34,7 +34,7 @@ I used Windows Sticky Notes every day, but it is too simple for anything longer 
 | Pictures and drawing | Paste screenshots, place images inline and draw with a mouse, touch or a pen; pictures are compressed automatically |
 | Organise | Titles, tags, favourites, Archive, Trash with undo, saved searches, templates and bulk actions |
 | Reminders (Windows) | Notifications with Snooze, even when the app is closed (optional scheduled task) |
-| Google Drive backup (built, not yet released) | Backs up to a hidden app folder in your own Drive, checks every upload, keeps the 3 newest backups per device and can back up once a day |
+| Google Drive backup (requires a configured build) | Backs up to a hidden app folder in your own Drive, checks every upload, keeps the 3 newest backups per device and can back up once a day |
 | Backup and export | Complete ZIP backup and restore, version history for each note, Markdown and PDF export |
 | Move from Sticky Notes | One-click import of text, formatting, colours, dates and pictures from Windows Sticky Notes |
 | Live sync (optional, in development) | Google sign-in with sync through Supabase, which needs your own Supabase project |
@@ -69,15 +69,15 @@ Every edit is saved to the local store first. Backups are built from that store 
 
 ## Testing and current status
 
-- **177 automated tests pass, 1 skipped**, and `flutter analyze` is clean (run on 1 December 2026 with Flutter 3.47.9). They include the Google Drive backup tests, which run against a mocked Google service. The skipped test needs Windows Task Scheduler and runs only when turned on.
-- **1.1.3 is released** with a Windows installer. Version 1.1.4, with Google Drive backup, is built but not yet released.
+- **186 automated tests passed, 1 skipped**, and `flutter analyze` passed on 11 December 2026. The Google Drive tests use a mock service. The skipped test requires Windows Task Scheduler and runs only when enabled.
+- **1.1.5** fixes note windows that could turn grey and block Quit, along with issues in shortcuts, reminders, drawings and backups. The public installer supports offline notes and local backups. Google Drive and Supabase need a configured build.
 - **Not yet verified:** Google Drive backup with a real Google account (the Google Cloud project is not set up yet), the unattended daily backup, Android on a real phone, and Supabase sync with a live project.
 - The installer is not code-signed, so SmartScreen will warn.
 
 ## Roadmap
 
 - [ ] Set up the Google Cloud project and test Drive backup with a real account
-- [ ] Release 1.1.4 with Google Drive backup
+- [ ] Release a build with Google Drive sign-in configured
 - [ ] Pass Google's app review so anyone can sign in (until then, up to 100 invited test users)
 - [ ] Test the Android build on a real phone
 
@@ -89,7 +89,7 @@ Every edit is saved to the local store first. Backups are built from that store 
 
 The [user guide](docs/USER_GUIDE.md) covers every feature, keyboard shortcuts, backups and sync setup.
 
-**Build from source:** install the [Flutter SDK](https://docs.flutter.dev/get-started/install). For Windows, also install Visual Studio with **Desktop development with C++** and turn on Developer Mode. Then run:
+**Build from source:** install the [Flutter SDK](https://docs.flutter.dev/get-started/install). For Windows, install Visual Studio with **Desktop development with C++** and **C++ ATL** for its x64/x86 build tools. Turn on Developer Mode and run the following commands.
 
 ```powershell
 flutter pub get

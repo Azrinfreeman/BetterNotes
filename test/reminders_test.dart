@@ -78,6 +78,43 @@ void main() {
     },
   );
 
+  test(
+    'delete, archive, restore and import refresh the reminder task',
+    () async {
+      final (controller, db) = await _open('rem-notify');
+      var changes = 0;
+      controller.remindersChanged = () async => changes++;
+      final note = await controller.create();
+      await controller.setReminder(
+        note.id,
+        DateTime.now().add(const Duration(hours: 1)),
+      );
+      expect(changes, 1);
+      final plain = await controller.create();
+      await controller.delete(plain);
+      expect(changes, 1, reason: 'notes without reminders stay quiet');
+
+      await controller.delete(note);
+      expect(controller.nextReminder, isNull);
+      expect(changes, 2);
+      await controller.restore(note.id);
+      expect(controller.nextReminder, isNotNull);
+      expect(changes, 3);
+      await controller.archive(note.id);
+      expect(controller.nextReminder, isNull);
+      expect(changes, 4);
+      await controller.archive(note.id, archived: false);
+      expect(controller.nextReminder, isNotNull);
+      expect(changes, 5);
+
+      final backup = NoteBackup.validate(await controller.exportBackup());
+      await controller.importBackup(backup, expectedOwner: guestOwner);
+      expect(changes, greaterThan(5));
+      controller.dispose();
+      await db.close();
+    },
+  );
+
   test('reminders survive restart and sync acknowledgement', () async {
     final (controller, db) = await _open('rem-persist');
     final note = await controller.create();

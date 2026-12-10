@@ -27,10 +27,87 @@ class _VersionHistory extends StatefulWidget {
 }
 
 class _VersionHistoryState extends State<_VersionHistory> {
-  late final Future<List<NoteRevision>> _revisions = widget.store.revisions(
+  late Future<List<NoteRevision>> _revisions = widget.store.revisions(
     widget.note.id,
   );
   String? _restoring;
+  bool _busy = false;
+
+  Future<bool> _confirm(String title, String message) async {
+    final l10n = context.l10n;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text(title),
+        content: Text(message),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: Text(l10n.bulkCancel),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: Text(l10n.noteDelete),
+          ),
+        ],
+      ),
+    );
+    return confirmed == true;
+  }
+
+  Future<void> _deleteRevision(NoteRevision revision) async {
+    if (_busy ||
+        !await _confirm(
+          context.l10n.versionHistoryDeleteVersion,
+          context.l10n.versionHistoryDeleteVersionConfirm,
+        ) ||
+        !mounted) {
+      return;
+    }
+    setState(() => _busy = true);
+    try {
+      await widget.store.deleteRevision(revision.id);
+      if (mounted) {
+        setState(() {
+          _busy = false;
+          _revisions = widget.store.revisions(widget.note.id);
+        });
+      }
+    } catch (error) {
+      if (mounted) {
+        setState(() => _busy = false);
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text('$error')));
+      }
+    }
+  }
+
+  Future<void> _clearHistory() async {
+    if (_busy ||
+        !await _confirm(
+          context.l10n.versionHistoryClearHistory,
+          context.l10n.versionHistoryClearHistoryConfirm,
+        ) ||
+        !mounted) {
+      return;
+    }
+    setState(() => _busy = true);
+    try {
+      await widget.store.clearRevisions(widget.note.id);
+      if (mounted) {
+        setState(() {
+          _busy = false;
+          _revisions = widget.store.revisions(widget.note.id);
+        });
+      }
+    } catch (error) {
+      if (mounted) {
+        setState(() => _busy = false);
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text('$error')));
+      }
+    }
+  }
 
   Future<void> _restore(NoteRevision revision) async {
     setState(() => _restoring = revision.id);
@@ -89,6 +166,13 @@ class _VersionHistoryState extends State<_VersionHistory> {
           return ListView(
             shrinkWrap: true,
             children: [
+              Align(
+                alignment: Alignment.centerRight,
+                child: TextButton(
+                  onPressed: _busy ? null : _clearHistory,
+                  child: Text(context.l10n.versionHistoryClearHistory),
+                ),
+              ),
               for (final revision in items)
                 ExpansionTile(
                   key: ValueKey(revision.id),
@@ -119,11 +203,29 @@ class _VersionHistoryState extends State<_VersionHistory> {
                       ),
                     ),
                     const SizedBox(height: 8),
-                    FilledButton.tonal(
-                      onPressed: _restoring == null
-                          ? () => _restore(revision)
-                          : null,
-                      child: Text(context.l10n.versionHistoryRestoreAsACopy),
+                    Wrap(
+                      spacing: 8,
+                      children: [
+                        FilledButton.tonal(
+                          onPressed: _restoring == null && !_busy
+                              ? () => _restore(revision)
+                              : null,
+                          child: Text(
+                            context.l10n.versionHistoryRestoreAsACopy,
+                          ),
+                        ),
+                        TextButton(
+                          onPressed: _busy
+                              ? null
+                              : () => _deleteRevision(revision),
+                          style: TextButton.styleFrom(
+                            foregroundColor: Theme.of(context)
+                                .colorScheme
+                                .error,
+                          ),
+                          child: Text(context.l10n.versionHistoryDeleteVersion),
+                        ),
+                      ],
                     ),
                   ],
                 ),

@@ -13,6 +13,7 @@ abstract class NoteEditorStore extends ChangeNotifier {
   void registerEditor(String id, Future<void> Function() flush) =>
       _editors[id] = flush;
   void unregisterEditor(String id) => _editors.remove(id);
+  bool hasEditor(String id) => _editors.containsKey(id);
   Future<void> flushEditor(String id) async => await _editors[id]?.call();
 
   /// Each callback completes only when its latest document is durable.
@@ -42,6 +43,10 @@ abstract class NoteEditorStore extends ChangeNotifier {
       throw UnsupportedError('Reminders unavailable.');
   Future<List<NoteRevision>> revisions(String noteId) async => const [];
   Future<Note?> restoreRevision(String revisionId) async =>
+      throw UnsupportedError('Version history unavailable.');
+  Future<void> deleteRevision(String revisionId) async =>
+      throw UnsupportedError('Version history unavailable.');
+  Future<void> clearRevisions(String noteId) async =>
       throw UnsupportedError('Version history unavailable.');
   Future<Note?> duplicate(String id) async =>
       throw UnsupportedError('Duplicate unavailable.');

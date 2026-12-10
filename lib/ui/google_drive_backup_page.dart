@@ -260,7 +260,14 @@ class _GoogleDriveBackupPageState extends State<GoogleDriveBackupPage> {
     final drive = GoogleDriveBackup(_client!);
     await drive.upload(bytes, device: localDeviceLabel);
     // Retention is per device: this never deletes another machine's backups.
-    final pruned = await drive.pruneDevice(device: localDeviceLabel);
+    // The upload already succeeded, so a prune failure is reported as a
+    // prune failure, not as a failed backup.
+    DriveCleanupResult pruned;
+    try {
+      pruned = await drive.pruneDevice(device: localDeviceLabel);
+    } catch (_) {
+      pruned = const DriveCleanupResult(removed: 0, failed: 1);
+    }
     await _refresh();
     if (!mounted) return;
     final l10n = context.l10n;

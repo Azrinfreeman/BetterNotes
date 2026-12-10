@@ -76,7 +76,7 @@ Future<void> main(List<String> arguments) async {
     final controller = await createReviewNotebook();
     if (!kIsWeb && defaultTargetPlatform == TargetPlatform.windows) {
       await windowManager.ensureInitialized();
-      await windowManager.setTitle('BetterNotes ? UI review');
+      await windowManager.setTitle('BetterNotes - UI review');
       await windowManager.setSize(const Size(1180, 820));
     }
     runApp(BetterNotesApp(controller: controller));

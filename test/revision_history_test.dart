@@ -179,6 +179,29 @@ void main() {
     await db.close();
   });
 
+  test('versions can be deleted and cleared so backups fit again', () async {
+    final (controller, store, db) = await _open('rev-prune');
+    final note = await controller.create();
+    await controller.save(_withText(note, 'one'));
+    await controller.save(_withText(controller.noteById(note.id)!, 'two'));
+    await controller.save(_withText(controller.noteById(note.id)!, 'three'));
+    final revisions = await controller.revisions(note.id);
+    expect(revisions, hasLength(2));
+
+    await controller.deleteRevision(revisions.first.id);
+    expect(await controller.revisions(note.id), hasLength(1));
+
+    await controller.clearRevisions(note.id);
+    expect(await controller.revisions(note.id), isEmpty);
+    expect(await store.allRevisions({note.id}), isEmpty);
+    expect(
+      NoteBackup.validate(await controller.exportBackup()).revisions,
+      isEmpty,
+    );
+    controller.dispose();
+    await db.close();
+  });
+
   test('backups without history stay version 1 and still import', () async {
     final (controller, _, db) = await _open('rev-v1');
     await controller.create();

@@ -3,6 +3,7 @@ import 'dart:typed_data';
 
 import 'package:archive/archive.dart';
 import 'package:crypto/crypto.dart';
+import 'package:flutter/foundation.dart' show compute;
 import 'package:flutter_quill/flutter_quill.dart' as quill;
 import 'package:uuid/uuid.dart';
 
@@ -151,6 +152,19 @@ class NoteBackup {
       final value = await store.getSetting<Object>(key);
       if (value != null) preferences[key] = value;
     }
+    // Hashing, ZIP encoding and validation are the CPU-heavy part of a
+    // large backup; keep them off the UI thread.
+    return compute(_encodeAndValidate, (
+      entries,
+      preferences,
+      revisions.isEmpty,
+    ));
+  }
+
+  static Uint8List _encodeAndValidate(
+    (Map<String, Uint8List>, Map<String, Object>, bool) request,
+  ) {
+    final (entries, preferences, noRevisions) = request;
     entries['manifest.json'] = Uint8List.fromList(
       utf8.encode(
         jsonEncode({
@@ -163,7 +177,7 @@ class NoteBackup {
                 'savedFilters',
               ].any(preferences.containsKey)
               ? 3
-              : revisions.isEmpty
+              : noRevisions
               ? 1
               : 2,
           'created_at': DateTime.now().toUtc().toIso8601String(),

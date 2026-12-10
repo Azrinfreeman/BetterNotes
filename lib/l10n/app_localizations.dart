@@ -364,6 +364,24 @@ abstract class AppLocalizations {
   /// **'Clear'**
   String get drawingClear;
 
+  /// No description provided for @drawingDiscardTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Discard drawing?'**
+  String get drawingDiscardTitle;
+
+  /// No description provided for @drawingDiscardMessage.
+  ///
+  /// In en, this message translates to:
+  /// **'Your changes to this drawing have not been saved. Discard them?'**
+  String get drawingDiscardMessage;
+
+  /// No description provided for @drawingDiscardAction.
+  ///
+  /// In en, this message translates to:
+  /// **'Discard'**
+  String get drawingDiscardAction;
+
   /// No description provided for @findBarFindInThisNoteCtrl.
   ///
   /// In en, this message translates to:
@@ -523,6 +541,30 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Favorite'**
   String get noteFavorite;
+
+  /// No description provided for @noteTasksCount.
+  ///
+  /// In en, this message translates to:
+  /// **'{done}/{total} tasks'**
+  String noteTasksCount(int done, int total);
+
+  /// No description provided for @noteWordsCount.
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, =1{1 word} other{{count} words}}'**
+  String noteWordsCount(int count);
+
+  /// No description provided for @noteCharactersCount.
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, =1{1 character} other{{count} characters}}'**
+  String noteCharactersCount(int count);
+
+  /// No description provided for @noteMinutesRead.
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, =1{1 min read} other{{count} min read}}'**
+  String noteMinutesRead(int count);
 
   /// No description provided for @noteUpdatedNote2.
   ///
@@ -1531,6 +1573,30 @@ abstract class AppLocalizations {
   /// **'Restore as a copy'**
   String get versionHistoryRestoreAsACopy;
 
+  /// No description provided for @versionHistoryDeleteVersion.
+  ///
+  /// In en, this message translates to:
+  /// **'Delete version'**
+  String get versionHistoryDeleteVersion;
+
+  /// No description provided for @versionHistoryDeleteVersionConfirm.
+  ///
+  /// In en, this message translates to:
+  /// **'Delete this saved version? This cannot be undone.'**
+  String get versionHistoryDeleteVersionConfirm;
+
+  /// No description provided for @versionHistoryClearHistory.
+  ///
+  /// In en, this message translates to:
+  /// **'Clear all history'**
+  String get versionHistoryClearHistory;
+
+  /// No description provided for @versionHistoryClearHistoryConfirm.
+  ///
+  /// In en, this message translates to:
+  /// **'Delete all saved versions of this note? This cannot be undone.'**
+  String get versionHistoryClearHistoryConfirm;
+
   /// No description provided for @bulkExportedNoteSAsMarkdown.
   ///
   /// In en, this message translates to:
@@ -1650,6 +1716,18 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Saving…'**
   String get noteSaving;
+
+  /// No description provided for @noteEditorLoadFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'This note couldn’t open'**
+  String get noteEditorLoadFailed;
+
+  /// No description provided for @noteEditorLoadFailedDetails.
+  ///
+  /// In en, this message translates to:
+  /// **'Your saved note is still in the library.'**
+  String get noteEditorLoadFailedDetails;
 
   /// No description provided for @noteSavedLocally.
   ///

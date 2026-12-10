@@ -170,6 +170,16 @@ class AppLocalizationsEn extends AppLocalizations {
   String get drawingClear => 'Clear';
 
   @override
+  String get drawingDiscardTitle => 'Discard drawing?';
+
+  @override
+  String get drawingDiscardMessage =>
+      'Your changes to this drawing have not been saved. Discard them?';
+
+  @override
+  String get drawingDiscardAction => 'Discard';
+
+  @override
   String get findBarFindInThisNoteCtrl => 'Find in this note (Ctrl+H)';
 
   @override
@@ -261,6 +271,44 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get noteFavorite => 'Favorite';
+
+  @override
+  String noteTasksCount(int done, int total) {
+    return '$done/$total tasks';
+  }
+
+  @override
+  String noteWordsCount(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count words',
+      one: '1 word',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String noteCharactersCount(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count characters',
+      one: '1 character',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String noteMinutesRead(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count min read',
+      one: '1 min read',
+    );
+    return '$_temp0';
+  }
 
   @override
   String noteUpdatedNote2(
@@ -866,6 +914,20 @@ class AppLocalizationsEn extends AppLocalizations {
   String get versionHistoryRestoreAsACopy => 'Restore as a copy';
 
   @override
+  String get versionHistoryDeleteVersion => 'Delete version';
+
+  @override
+  String get versionHistoryDeleteVersionConfirm =>
+      'Delete this saved version? This cannot be undone.';
+
+  @override
+  String get versionHistoryClearHistory => 'Clear all history';
+
+  @override
+  String get versionHistoryClearHistoryConfirm =>
+      'Delete all saved versions of this note? This cannot be undone.';
+
+  @override
   String bulkExportedNoteSAsMarkdown(String fresh) {
     return 'Exported $fresh note(s) as Markdown.';
   }
@@ -933,6 +995,13 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get noteSaving => 'Saving…';
+
+  @override
+  String get noteEditorLoadFailed => 'This note couldn’t open';
+
+  @override
+  String get noteEditorLoadFailedDetails =>
+      'Your saved note is still in the library.';
 
   @override
   String get noteSavedLocally => 'Saved locally';

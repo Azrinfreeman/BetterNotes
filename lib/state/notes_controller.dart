@@ -127,6 +127,8 @@ class NotesController extends NoteEditorStore {
   String? autoBackupError;
   bool autoBackupRunning = false;
   Timer? _autoBackupTimer;
+  Timer? _trashTimer;
+  bool _inReminderBatch = false;
 
   /// Automatic Google Drive backup. Requires a saved refresh token.
   bool driveAutoEnabled = false;
@@ -492,6 +494,11 @@ class NotesController extends NoteEditorStore {
     ];
     await reload();
     await purgeExpiredTrash();
+    _trashTimer?.cancel();
+    _trashTimer = Timer.periodic(
+      const Duration(hours: 1),
+      (_) => unawaited(purgeExpiredTrash()),
+    );
     // Metadata is additive; legacy records remain intact and decode with defaults.
     if (schema < 2) await store.setSetting('localSchemaVersion', 2);
     if (signedIn) unawaited(sync());
@@ -606,6 +613,24 @@ class NotesController extends NoteEditorStore {
           ...target,
         ],
       );
+    }
+    if (savedFilters.any((filter) => filter.tags.contains(source.single))) {
+      await _storeFilters([
+        for (final filter in savedFilters)
+          filter.tags.contains(source.single)
+              ? SavedFilter(
+                  name: filter.name,
+                  query: filter.query,
+                  view: filter.view,
+                  sort: filter.sort,
+                  tags: normalizeTags([
+                    for (final tag in filter.tags)
+                      if (tag != source.single) tag,
+                    ...target,
+                  ]),
+                )
+              : filter,
+      ]);
     }
     return changed;
   }
@@ -727,26 +752,55 @@ class NotesController extends NoteEditorStore {
     return copy;
   });
 
+  /// Deletes one saved version. This is the escape hatch when history grows
+  /// past what one backup can hold: prune here, then export again.
   @override
-  Future<void> delete(Note note) => _enqueue(() async {
-    final current = noteById(note.id);
-    if (current == null || current.ownerId != ownerId) return;
-    final now = DateTime.now().toUtc();
-    final deleted = current.copyWith(
-      deleted: true,
-      deletedAt: now,
-      updatedAt: now,
-      dirty: true,
-    );
-    await store.putNote(deleted);
-    recentlyDeletedId = note.id;
-    deletionSerial++;
-    _generations[note.id] = (_generations[note.id] ?? 0) + 1;
-    _replace(deleted);
-  });
+  Future<void> deleteRevision(String revisionId) async {
+    final revision = await store.revisionById(revisionId);
+    if (revision == null) return;
+    final note = _byId[revision.noteId];
+    if (note == null || note.ownerId != ownerId) return;
+    await _enqueue(() async {
+      await store.deleteRevision(revisionId);
+    });
+  }
+
+  /// Deletes every saved version of a note.
+  @override
+  Future<void> clearRevisions(String noteId) async {
+    await _enqueue(() async {
+      final note = _byId[noteId];
+      if (note == null || note.ownerId != ownerId) return;
+      await store.deleteRevisions(noteId);
+      _lastRevision.remove(noteId);
+    });
+  }
+
+  @override
+  Future<void> delete(Note note) async {
+    final reminded = _byId[note.id]?.remindAt != null;
+    await _enqueue(() async {
+      final current = noteById(note.id);
+      if (current == null || current.ownerId != ownerId) return;
+      final now = DateTime.now().toUtc();
+      final deleted = current.copyWith(
+        deleted: true,
+        deletedAt: now,
+        updatedAt: now,
+        dirty: true,
+      );
+      await store.putNote(deleted);
+      recentlyDeletedId = note.id;
+      deletionSerial++;
+      _generations[note.id] = (_generations[note.id] ?? 0) + 1;
+      _replace(deleted);
+    });
+    _maybeNotifyReminders(reminded);
+  }
 
   @override
   Future<void> archive(String id, {bool archived = true}) async {
+    final reminded = _byId[id]?.remindAt != null;
     if (archived) {
       await flushEditor(id);
       await flushDesktopEditor?.call(id);
@@ -764,23 +818,28 @@ class NotesController extends NoteEditorStore {
       _generations[id] = (_generations[id] ?? 0) + 1;
       _replace(changed);
     });
+    _maybeNotifyReminders(reminded);
   }
 
   @override
-  Future<void> restore(String id) => _enqueue(() async {
-    final current = _byId[id];
-    if (current == null || !current.deleted || current.ownerId != ownerId) {
-      return;
-    }
-    final restored = current.copyWith(
-      deleted: false,
-      updatedAt: DateTime.now().toUtc(),
-      dirty: true,
-    );
-    await store.putNote(restored);
-    _generations[id] = (_generations[id] ?? 0) + 1;
-    _replace(restored);
-  });
+  Future<void> restore(String id) async {
+    final reminded = _byId[id]?.remindAt != null;
+    await _enqueue(() async {
+      final current = _byId[id];
+      if (current == null || !current.deleted || current.ownerId != ownerId) {
+        return;
+      }
+      final restored = current.copyWith(
+        deleted: false,
+        updatedAt: DateTime.now().toUtc(),
+        dirty: true,
+      );
+      await store.putNote(restored);
+      _generations[id] = (_generations[id] ?? 0) + 1;
+      _replace(restored);
+    });
+    _maybeNotifyReminders(reminded);
+  }
 
   Future<void> purge(String id) => _enqueue(() async {
     final current = _byId[id];
@@ -1031,6 +1090,7 @@ class NotesController extends NoteEditorStore {
   }
 
   Future<void> setAutoBackupFolder(String? folder) async {
+    final changed = folder != autoBackupFolder;
     if (folder == null) {
       await store.deleteSetting('autoBackupFolder');
     } else {
@@ -1039,6 +1099,12 @@ class NotesController extends NoteEditorStore {
     autoBackupFolder = folder;
     autoBackupError = null;
     await store.deleteSetting('autoBackupError');
+    if (changed && folder != null) {
+      // A new folder has no backup yet; do not wait out the interval
+      // counted from the previous folder's last backup.
+      autoBackupLast = null;
+      await store.deleteSetting('autoBackupLast');
+    }
     notifyListeners();
     _scheduleAutoBackup();
   }
@@ -1192,7 +1258,19 @@ class NotesController extends NoteEditorStore {
     try {
       final drive = GoogleDriveBackup(client);
       await drive.upload(bytes, device: localDeviceLabel);
-      await drive.pruneDevice(device: localDeviceLabel);
+      try {
+        final pruned = await drive.pruneDevice(device: localDeviceLabel);
+        if (pruned.failed > 0) {
+          AppLog.write(
+            'WARN',
+            'Drive prune failed for ${pruned.failed} snapshot(s)',
+          );
+        }
+      } catch (error) {
+        // The snapshot is already uploaded and verified. A failed tidy-up
+        // must not fail this run (which would upload a duplicate later).
+        AppLog.write('WARN', 'Drive prune failed', error);
+      }
       final refreshed = client.credentials.refreshToken;
       if (refreshed != null && refreshed != token) {
         await driveSessions.save(refreshToken: refreshed);
@@ -1251,6 +1329,12 @@ class NotesController extends NoteEditorStore {
       _replaceQuietly(changed);
     });
     unawaited(_notifyRemindersChanged());
+  }
+
+  /// Refreshes the desktop scheduled task after a change that can alter
+  /// which reminders are pending. Bulk loops batch this into one refresh.
+  void _maybeNotifyReminders(bool needed) {
+    if (needed && !_inReminderBatch) unawaited(_notifyRemindersChanged());
   }
 
   Future<void> _notifyRemindersChanged() async {
@@ -1351,25 +1435,39 @@ class NotesController extends NoteEditorStore {
       _bulkSave(ids, (note) => note.copyWith(tags: [...note.tags, ...tags]));
 
   Future<int> bulkArchive(Iterable<String> ids) async {
+    final reminded = ids.any((id) => _byId[id]?.remindAt != null);
     var changed = 0;
-    for (final id in ids.toList()) {
-      final note = noteById(id);
-      if (note == null || note.deleted || note.archivedAt != null) continue;
-      await archive(id);
-      changed++;
+    _inReminderBatch = true;
+    try {
+      for (final id in ids.toList()) {
+        final note = noteById(id);
+        if (note == null || note.deleted || note.archivedAt != null) continue;
+        await archive(id);
+        changed++;
+      }
+    } finally {
+      _inReminderBatch = false;
     }
+    _maybeNotifyReminders(reminded);
     return changed;
   }
 
   Future<int> bulkTrash(Iterable<String> ids) async {
     await flushAllEditors();
+    final reminded = ids.any((id) => _byId[id]?.remindAt != null);
     var changed = 0;
-    for (final id in ids.toList()) {
-      final note = noteById(id);
-      if (note == null || note.deleted) continue;
-      await delete(note);
-      changed++;
+    _inReminderBatch = true;
+    try {
+      for (final id in ids.toList()) {
+        final note = noteById(id);
+        if (note == null || note.deleted) continue;
+        await delete(note);
+        changed++;
+      }
+    } finally {
+      _inReminderBatch = false;
     }
+    _maybeNotifyReminders(reminded);
     return changed;
   }
 
@@ -1470,6 +1568,8 @@ class NotesController extends NoteEditorStore {
       }
       _scheduleSync();
     });
+    // Imported notes can carry future reminders the task does not know yet.
+    unawaited(_notifyRemindersChanged());
   }
 
   Future<String> exportText() async {
@@ -1516,9 +1616,27 @@ class NotesController extends NoteEditorStore {
     if (newOwner != null) {
       await store.moveGuestNotes(newOwner);
     } else if (oldOwner != null && oldOwner != guestOwner) {
+      // A sign-out we did not ask for (an expired session) must not destroy
+      // edits that never synced. Keep dirty notes as local notes; they move
+      // back to the account on the next sign-in. Only clean notes are cleared.
+      final dirty = [
+        for (final note in await store.notesFor(oldOwner))
+          if (note.dirty) note,
+      ];
+      for (final note in dirty) {
+        await store.putNote(note.copyWith(ownerId: guestOwner));
+      }
+      if (dirty.isNotEmpty) {
+        syncError =
+            'Signed out with ${dirty.length} unsynced '
+            'note${dirty.length == 1 ? '' : 's'} kept on this device. '
+            'They will sync after you sign in again.';
+        AppLog.write('WARN', 'Sign-out kept unsynced notes', dirty.length);
+      }
       await store.clearOwner(oldOwner);
     }
     await reload();
+    unawaited(_notifyRemindersChanged());
     if (newOwner != null) unawaited(sync());
   }
 
@@ -1542,6 +1660,7 @@ class NotesController extends NoteEditorStore {
     _driveAutoTimer?.cancel();
     _driveAutoKick?.cancel();
     _debounce?.cancel();
+    _trashTimer?.cancel();
     _authSubscription?.cancel();
     super.dispose();
   }

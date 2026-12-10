@@ -281,9 +281,10 @@ class DesktopCoordinator with WindowListener {
         final id = changes['noteId'] as String;
         final current = controller.noteById(id);
         if (current != null) {
+          final delta = changes['delta'] as List<dynamic>?;
           await controller.save(
             current.copyWith(
-              delta: changes['delta'] as List<dynamic>?,
+              delta: delta == null ? null : decodeNoteDelta(delta),
               plainText: changes['plainText'] as String?,
               images: (changes['images'] as List<dynamic>?)?.cast<String>(),
               colorIndex: changes['colorIndex'] as int?,
@@ -322,6 +323,12 @@ class DesktopCoordinator with WindowListener {
         ];
       case 'restore_revision':
         return (await controller.restoreRevision(args as String))?.toJson();
+      case 'delete_revision':
+        await controller.deleteRevision(args as String);
+        return null;
+      case 'clear_revisions':
+        await controller.clearRevisions(args as String);
+        return null;
       case 'duplicate_note':
         return (await controller.duplicate(args as String))?.toJson();
       case 'archive_note':
@@ -771,17 +778,11 @@ class DesktopCoordinator with WindowListener {
             await windowManager.setTitle('${note.displayTitle} — BetterNotes');
           }
           if (note == null || note.archivedAt != null) {
-            _closeRequests.value++;
+            _requestChildClose();
           }
           return null;
         case 'close':
-          if (noteId == null) {
-            // Reply before destroying the engine that carries this channel.
-            // Otherwise the main window waits forever for a lost response.
-            Timer.run(() => unawaited(_destroySelf()));
-            return null;
-          }
-          _closeRequests.value++;
+          _requestChildClose();
           return null;
         case 'flush':
           if (_remote == null) {
@@ -888,8 +889,19 @@ class DesktopCoordinator with WindowListener {
         return;
       }
       unawaited(_closeMain());
-    } else if (noteId == null) {
-      unawaited(_destroySelf());
+    } else {
+      _requestChildClose();
+    }
+  }
+
+  void _requestChildClose() {
+    final id = noteId;
+    // Let the close IPC reply before the child destroys its engine.
+    if (id == null || _remote == null) {
+      Timer.run(() => unawaited(_destroySelf()));
+    } else if (!_remote!.hasEditor(id)) {
+      // A note that failed to initialize has no editable document to flush.
+      Timer.run(() => unawaited(closeSelf()));
     } else {
       _closeRequests.value++;
     }

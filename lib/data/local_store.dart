@@ -86,6 +86,9 @@ class LocalStore {
         }
       });
 
+  Future<void> deleteRevision(String revisionId) =>
+      _revisions.record(revisionId).delete(database);
+
   Future<void> deleteRevisions(String noteId) => _revisions.delete(
     database,
     finder: Finder(filter: Filter.equals('note_id', noteId)),

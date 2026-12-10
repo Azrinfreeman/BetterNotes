@@ -1,4 +1,9 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
 import 'package:better_notes/data/local_store.dart';
+import 'package:better_notes/data/note.dart';
 import 'package:better_notes/desktop/windows_notes_io.dart';
 import 'package:better_notes/main.dart';
 import 'package:better_notes/state/notes_controller.dart';
@@ -8,6 +13,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:flutter_quill/flutter_quill.dart' as quill;
 import 'package:sembast/sembast_memory.dart';
 
 void main() {
@@ -155,6 +161,148 @@ void main() {
     expect(remote.inlineImages, isFalse);
     remote.dispose();
   });
+
+  test('desktop IPC keeps Quill embeds and formatting readable', () {
+    final note = Note.fresh(guestOwner).copyWith(
+      delta: [
+        {
+          'insert': 'Formatted text',
+          'attributes': {'bold': true},
+        },
+        {'insert': '\n'},
+        {
+          'insert': {'image': 'embedded-image'},
+        },
+        {'insert': '\n'},
+      ],
+    );
+    const codec = StandardMessageCodec();
+    final state = codec.decodeMessage(
+      codec.encodeMessage({'note': note.toJson()}),
+    ) as Map;
+    final remote = RemoteNoteEditorStore(
+      WindowController.fromWindowId('parent'),
+      note.id,
+    );
+    addTearDown(remote.dispose);
+    remote.applyState(Map<String, dynamic>.from(state));
+
+    final document = quill.Document.fromJson(remote.noteById(note.id)!.delta);
+    addTearDown(document.close);
+    expect(document.toDelta().toJson(), note.delta);
+  });
+
+  testWidgets('a broken note shows a close button without registering a save', (
+    tester,
+  ) async {
+    final note = Note.fresh(guestOwner).copyWith(
+      delta: [
+        {'insert': 42},
+      ],
+    );
+    final remote = RemoteNoteEditorStore(
+      WindowController.fromWindowId('parent'),
+      note.id,
+    );
+    addTearDown(remote.dispose);
+    remote.applyState({'note': note.toJson()});
+    var closed = false;
+    await tester.pumpWidget(
+      NoteWindowApp(
+        controller: remote,
+        noteId: note.id,
+        onClose: () async {
+          closed = true;
+        },
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('This note couldn’t open'), findsOneWidget);
+    expect(remote.hasEditor(note.id), isFalse);
+    await tester.tap(find.text('Close note'));
+    await tester.pumpAndSettle();
+    expect(closed, isTrue);
+    expect(remote.noteById(note.id)!.delta, note.delta);
+    await tester.pumpWidget(const SizedBox.shrink());
+    expect(tester.takeException(), isNull);
+  });
+
+  test('parent close reaches a child with no registered editor', () async {
+    final note = Note.fresh(guestOwner);
+    const native = MethodChannel('mixin.one/desktop_multi_window');
+    const messages = MethodChannel('mixin.one/desktop_multi_window/channels');
+    const manager = MethodChannel('window_manager');
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    final closed = Completer<void>();
+    messenger.setMockMethodCallHandler(native, (call) async {
+      if (call.method == 'getWindowDefinition') {
+        return {
+          'windowId': 'child',
+          'windowArgument': jsonEncode({
+            'type': 'note',
+            'noteId': note.id,
+            'parentId': 'main',
+            'bounds': [0, 0, 470, 520],
+          }),
+        };
+      }
+      return null;
+    });
+    messenger.setMockMethodCallHandler(messages, (call) async {
+      if (call.method == 'invokeMethod') {
+        final method = (call.arguments as Map)['method'];
+        if (method == 'note_state') {
+          return {'note': note.toJson()};
+        }
+        if (method == 'closed') {
+          return false;
+        }
+      }
+      return null;
+    });
+    messenger.setMockMethodCallHandler(manager, (call) async {
+      if (call.method == 'getBounds') {
+        return {'x': 0.0, 'y': 0.0, 'width': 470.0, 'height': 520.0};
+      }
+      if (call.method == 'close') {
+        closed.complete();
+      }
+      return null;
+    });
+    addTearDown(() {
+      for (final channel in [native, messages, manager]) {
+        messenger.setMockMethodCallHandler(channel, null);
+      }
+    });
+    final child = await createDesktopCoordinator();
+    addTearDown(child.dispose);
+    final remote = await child.createRemote();
+    addTearDown(remote.dispose);
+    const codec = StandardMethodCodec();
+
+    Future<Object?> parentCall(String method) async {
+      final reply = Completer<ByteData?>();
+      // ignore: deprecated_member_use
+      await messenger.handlePlatformMessage(
+        messages.name,
+        codec.encodeMethodCall(
+          MethodCall('methodCall', {
+            'channel': 'mixin.one/window_controller/child',
+            'method': method,
+            'arguments': null,
+          }),
+        ),
+        reply.complete,
+      );
+      return codec.decodeEnvelope((await reply.future)!);
+    }
+
+    expect(await parentCall('flush'), isTrue);
+    await parentCall('close');
+    await closed.future.timeout(const Duration(seconds: 2));
+    expect(child.noteId, isNull);
+  }, skip: !Platform.isWindows);
 
   testWidgets(
     'switch buttons on Settings without losing the route; controls work',

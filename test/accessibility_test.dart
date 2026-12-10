@@ -374,4 +374,65 @@ void main() {
       await tester.runAsync(db.close);
     },
   );
+
+  testWidgets('Ctrl+D fires once and Ctrl+F opens no editor search', (
+    tester,
+  ) async {
+    final (db, controller, note) = (await tester.runAsync(() async {
+      final db = await databaseFactoryMemory.openDatabase('single-shortcuts');
+      final controller = NotesController(LocalStore.fromDatabase(db), null);
+      await controller.load();
+      final note = (await controller.create()).copyWith(
+        delta: [
+          {'insert': 'hello shortcuts\n'},
+        ],
+        plainText: 'hello shortcuts',
+      );
+      await controller.save(note);
+      return (db, controller, note);
+    }))!;
+    var finds = 0;
+    await tester.pumpWidget(
+      _app(
+        NotePage(
+          controller: controller,
+          noteId: note.id,
+          onFindNotes: () async => finds++,
+        ),
+        Brightness.light,
+        1,
+      ),
+    );
+    await tester.pumpAndSettle();
+    // Focus the editor so Quill's own Ctrl+F handling would engage.
+    await tester.tap(find.byType(quill.QuillEditor).first);
+    await tester.pumpAndSettle();
+    Future<void> ctrl(LogicalKeyboardKey key) async {
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+      await tester.sendKeyEvent(key);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+      await tester.pumpAndSettle();
+    }
+
+    await ctrl(LogicalKeyboardKey.keyF);
+    expect(finds, 1);
+    expect(find.byType(AlertDialog), findsNothing);
+
+    await ctrl(LogicalKeyboardKey.keyD);
+    expect(find.byType(AlertDialog), findsOneWidget);
+    await tester.tap(find.widgetWithText(TextButton, 'Cancel'));
+    await tester.pumpAndSettle();
+    expect(controller.noteById(note.id), isNotNull);
+    expect(controller.deletionSerial, 0);
+
+    await ctrl(LogicalKeyboardKey.keyD);
+    expect(find.byType(AlertDialog), findsOneWidget);
+    await tester.tap(find.widgetWithText(FilledButton, 'Delete'));
+    await tester.pumpAndSettle();
+    expect(controller.noteById(note.id), isNull);
+    expect(controller.deletionSerial, 1);
+    await tester.pumpWidget(const SizedBox.shrink());
+    controller.dispose();
+    await tester.runAsync(db.close);
+  });
 }

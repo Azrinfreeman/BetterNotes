@@ -38,6 +38,29 @@ void main() {
     await db.close();
   });
 
+  test('renaming or deleting a tag updates saved searches', () async {
+    final db = await databaseFactoryMemory.openDatabase('saved-filter-tags');
+    final controller = NotesController(LocalStore.fromDatabase(db), null);
+    await controller.load();
+    final note = await controller.create();
+    await controller.save(note.copyWith(tags: ['work', 'home']));
+    await controller.setLibraryOptions(tags: ['work', 'home']);
+    await controller.saveFilter('Tagged', '');
+    expect(controller.savedFilters.single.tags, ['home', 'work']);
+
+    await controller.renameTag('work', 'Job');
+    expect(controller.savedFilters.single.tags, ['home', 'job']);
+    await controller.deleteTag('home');
+    expect(controller.savedFilters.single.tags, ['job']);
+
+    controller.dispose();
+    final reopened = NotesController(LocalStore.fromDatabase(db), null);
+    await reopened.load();
+    expect(reopened.savedFilters.single.tags, ['job']);
+    reopened.dispose();
+    await db.close();
+  });
+
   testWidgets('save a search from the library and apply it later', (
     tester,
   ) async {

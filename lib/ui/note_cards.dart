@@ -252,7 +252,8 @@ class CompactNoteTile extends StatelessWidget {
         : note.plainText.replaceAll('\n', ' ').trim();
     final detail = [
       noteDateLabel(note, sort),
-      if (note.tasks.total > 0) '${note.tasks.done}/${note.tasks.total} tasks',
+      if (note.tasks.total > 0)
+        context.l10n.noteTasksCount(note.tasks.done, note.tasks.total),
       ?reminderLabel(note),
       if (note.tags.isNotEmpty) note.tags.join(', '),
       if (snippet.isNotEmpty) snippet,
@@ -451,7 +452,7 @@ class NoteCard extends StatelessWidget {
                           child: Text(
                             note.favorite
                                 ? context.l10n.notesHomeRemoveFavorite
-                                : 'Favorite',
+                                : context.l10n.noteFavorite,
                           ),
                         ),
                         PopupMenuItem<int>(
@@ -523,7 +524,10 @@ class NoteCard extends StatelessWidget {
                   child: Text(
                     [
                       if (note.tasks.total > 0)
-                        '${note.tasks.done}/${note.tasks.total} tasks',
+                        context.l10n.noteTasksCount(
+                          note.tasks.done,
+                          note.tasks.total,
+                        ),
                       ?reminderLabel(note),
                       if (note.tags.isNotEmpty) note.tags.join(', '),
                     ].join(' · '),
